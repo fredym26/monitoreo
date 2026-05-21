@@ -1,0 +1,72 @@
+
+<!-- Modal de permisos -->
+<div class="modal-overlay" *ngIf="mostrarModal">
+  <div class="modal-contenedor">
+    <div class="modal-icono">&#128274;</div>
+    <h2 class="modal-titulo">Permisos requeridos</h2>
+    <p class="modal-descripcion">
+      Para realizar esta prueba, la plataforma necesita acceso a los siguientes recursos:
+    </p>
+    <ul class="modal-lista">
+      <li>
+        <span class="icono-permiso">&#128247;</span>
+        <strong>Cámara:</strong> Se capturarán imágenes en distintos momentos durante la prueba para verificar tu identidad.
+      </li>
+      <li>
+        <span class="icono-permiso">&#128187;</span>
+        <strong>Captura de pantalla:</strong> Se registrará la actividad en pantalla en varios momentos de la prueba. Debes seleccionar compartir toda la pantalla.  
+      </li>
+      <li>
+        <span class="icono-permiso">&#9989;</span>
+        <strong>Correcto:</strong> Este modal se cerrará automáticamente al aceptar los permisos.
+      </li>
+    </ul>
+    <p class="modal-advertencia">
+      &#9888; Estas acciones se realizarán de forma automática en múltiples momentos durante la evaluación.
+      Al aceptar, confirmas que has leído y comprendes estas condiciones.
+    </p>
+    <div class="modal-botones">
+      <button class="btn-aceptar" (click)="aceptarPermisos()" [disabled]="cargandoPermisos">
+        {{ cargandoPermisos ? 'Solicitando permisos...' : 'Aceptar y continuar' }}
+      </button>
+      <button class="btn-cancelar" (click)="rechazarPermisos()">Cancelar</button>
+    </div>
+    <p class="modal-error" *ngIf="errorPermisos">{{ errorPermisos }}</p>
+  </div>
+</div>
+
+<h2 class="titulo-bienvenida">BIENVENIDO</h2>
+
+<div class="formulario-contenedor">
+  <form (ngSubmit)="enviar()" #formulario="ngForm">
+    <h2 class="pregunta-titulo">{{ pregunta }}</h2>
+    <p class="instruccion">Selecciona todas las que apliquen:</p>
+
+    <div class="opciones-lista">
+      <label *ngFor="let opcion of opciones" class="opcion-item">
+        <input
+          type="checkbox"
+          [(ngModel)]="opcion.seleccionada"
+          [name]="opcion.texto"
+        />
+        <span class="opcion-texto">{{ opcion.texto }}</span>
+      </label>
+    </div>
+
+    <div class="botones">
+      <button type="submit" class="btn-enviar" [disabled]="!haySeleccion">
+        Enviar respuesta
+      </button>
+      <button type="button" class="btn-reiniciar" (click)="reiniciar()">
+        Reiniciar
+      </button>
+    </div>
+  </form>
+
+  <div class="resultado" *ngIf="enviado">
+    <h3>Opciones seleccionadas:</h3>
+    <ul>
+      <li *ngFor="let item of seleccionadas">{{ item }}</li>
+    </ul>
+  </div>
+</div>
