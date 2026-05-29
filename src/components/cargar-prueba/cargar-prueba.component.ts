@@ -2,6 +2,7 @@ import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { NgFor, NgIf } from '@angular/common';
+import { MonitoreoBackService } from '../../services/MonitoreoBack.service';
 
 /**
  * Modelo de una opción de respuesta en la prueba.
@@ -46,7 +47,10 @@ export class CargarPruebaComponent implements OnInit, OnDestroy {
    * actualización de la vista después de que las Promises de mediaDevices
    * resuelven fuera de la NgZone de Angular.
    */
-  constructor(private cdr: ChangeDetectorRef) {}
+  constructor(
+    private cdr: ChangeDetectorRef,
+    private monitoreoService: MonitoreoBackService
+  ) {}
 
   // ─── Estado del modal de permisos ──────────────────────────────────────────
 
@@ -61,29 +65,25 @@ export class CargarPruebaComponent implements OnInit, OnDestroy {
 
   // ─── Handles de carpetas y streams (monitoreo) ─────────────────────────────
 
-  /**
-   * Handle de la carpeta donde se guardan las capturas de pantalla.
-   * Se obtiene mediante window.showDirectoryPicker() al aceptar permisos.
-   */
-  private dirHandle: FileSystemDirectoryHandle | null = null;
-
   /** Stream activo de captura de pantalla (getDisplayMedia). */
   private displayStream: MediaStream | null = null;
 
   /** Referencia al intervalo que dispara capturarPantalla() cada 60 s. */
   private capturaInterval: ReturnType<typeof setInterval> | null = null;
 
-  /**
-   * Handle de la carpeta donde se guardan las fotos de la cámara.
-   * Se obtiene mediante un segundo window.showDirectoryPicker() al aceptar permisos.
-   */
-  private camDirHandle: FileSystemDirectoryHandle | null = null;
-
   /** Stream activo de la cámara frontal (getUserMedia). */
   private cameraStream: MediaStream | null = null;
 
   /** Referencia al intervalo que dispara capturarCamara() cada 60 s. */
   private camaraInterval: ReturnType<typeof setInterval> | null = null;
+
+  // ─── Identificadores de sesión ────────────────────────────────────────────
+
+  /** Identificador del proceso/prueba en curso. */
+  idProceso = 'Proceso 1';
+
+  /** Identificador del usuario evaluado. */
+  idUsuario = 'Mainsoft';
 
   // ─── Datos de la prueba ─────────────────────────────────────────────────────
 
@@ -166,14 +166,12 @@ export class CargarPruebaComponent implements OnInit, OnDestroy {
         return;
       }
 
-      // Seleccionar carpeta de destino para capturas de pantalla
-      this.dirHandle = await (window as any).showDirectoryPicker({ mode: 'readwrite' });
-      // Seleccionar carpeta de destino para fotos de cámara
-      this.camDirHandle = await (window as any).showDirectoryPicker({ mode: 'readwrite' });
-
       this.displayStream = displayStream;
       this.cameraStream = cameraStream;
-
+      // Detectar cuando el usuario deja de compartir pantalla
+      displayStream.getVideoTracks()[0].onended = () => this.onStreamDetenido('pantalla');
+      // Detectar cuando la cámara se interrumpe
+      cameraStream.getVideoTracks()[0].onended = () => this.onStreamDetenido('camara');
       // Iniciar capturas periódicas cada 60 segundos
       this.capturaInterval = setInterval(() => this.capturarPantalla(), 60_000);
       this.camaraInterval = setInterval(() => this.capturarCamara(), 60_000);
@@ -198,6 +196,25 @@ export class CargarPruebaComponent implements OnInit, OnDestroy {
     this.errorPermisos = 'Debes aceptar los permisos para poder realizar la prueba.';
   }
 
+  /**
+   * Se ejecuta cuando el usuario detiene voluntariamente el stream de pantalla
+   * o cámara. Cancela el intervalo correspondiente y muestra una alerta visible
+   * en la prueba. Fuerza detección de cambios porque onended corre fuera de NgZone.
+   */
+  private onStreamDetenido(tipo: 'pantalla' | 'camara'): void {
+    // Detener ambos intervalos y streams
+    if (this.capturaInterval) { clearInterval(this.capturaInterval); this.capturaInterval = null; }
+    if (this.camaraInterval)  { clearInterval(this.camaraInterval);  this.camaraInterval  = null; }
+    if (this.displayStream)   { this.displayStream.getTracks().forEach(t => t.stop()); this.displayStream = null; }
+    if (this.cameraStream)    { this.cameraStream.getTracks().forEach(t => t.stop());  this.cameraStream  = null; }
+
+    this.errorPermisos = tipo === 'pantalla'
+      ? '⚠️ Dejaste de compartir la pantalla. Debes volver a aceptar los permisos para continuar la prueba.'
+      : '⚠️ La cámara se ha desconectado. Debes volver a aceptar los permisos para continuar la prueba.';
+    this.mostrarModal = true;
+    this.cdr.detectChanges();
+  }
+
   // ─── Captura de evidencias ──────────────────────────────────────────────────
 
   /**
@@ -214,7 +231,7 @@ export class CargarPruebaComponent implements OnInit, OnDestroy {
    * Zona horaria: America/Bogota (UTC-5).
    */
   private async capturarPantalla(): Promise<void> {
-    if (!this.displayStream || !this.dirHandle) return;
+    if (!this.displayStream) return;
     const track = this.displayStream.getVideoTracks()[0];
     if (!track || track.readyState === 'ended') return;
 
@@ -227,16 +244,13 @@ export class CargarPruebaComponent implements OnInit, OnDestroy {
       canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
 
       await new Promise<void>((resolve, reject) => {
-        canvas.toBlob(async (blob) => {
+        canvas.toBlob((blob) => {
           if (!blob) { reject(new Error('blob vacío')); return; }
-          try {
-            const nombre = this.generarNombreArchivo();
-            const fileHandle = await this.dirHandle!.getFileHandle(nombre, { create: true });
-            const writable = await (fileHandle as any).createWritable();
-            await writable.write(blob);
-            await writable.close();
-            resolve();
-          } catch (e) { reject(e); }
+          const archivo = new File([blob], `${this.generarNombreArchivo()}.png`, { type: 'image/png' });
+          this.monitoreoService.guardarImagen(archivo, 'Captura', this.idUsuario, this.idProceso).subscribe({
+            next: () => resolve(),
+            error: (e) => reject(e)
+          });
         }, 'image/png');
       });
     } catch (e) {
@@ -259,44 +273,40 @@ export class CargarPruebaComponent implements OnInit, OnDestroy {
    * Zona horaria: America/Bogota (UTC-5).
    */
   private async capturarCamara(): Promise<void> {
-    if (!this.cameraStream || !this.camDirHandle) return;
+    if (!this.cameraStream) return;
     const track = this.cameraStream.getVideoTracks()[0];
     if (!track || track.readyState === 'ended') return;
 
     try {
       const imageCapture = new (window as any).ImageCapture(track);
       const blob: Blob = await imageCapture.takePhoto();
-
-      const nombre = this.generarNombreArchivo();
-      const fileHandle = await this.camDirHandle!.getFileHandle(nombre, { create: true });
-      const writable = await (fileHandle as any).createWritable();
-      await writable.write(blob);
-      await writable.close();
+      const archivo = new File([blob], `${this.generarNombreArchivo()}.png`, { type: 'image/png' });
+      this.monitoreoService.guardarImagen(archivo, 'Foto', this.idUsuario, this.idProceso).subscribe({
+        error: (e) => console.error('Error enviando foto de cámara:', e)
+      });
     } catch (e) {
       console.error('Error capturando cámara:', e);
     }
   }
 
+  // ─── Utilidades ────────────────────────────────────────────────────────────
+
   /**
-   * Genera el nombre de archivo para una captura en el formato:
-   * idUsuario_idPrueba_DD-MM-YYYY_HH-MM-SS.png
-   *
-   * Usa Intl.DateTimeFormat con la zona horaria America/Bogota (UTC-5)
-   * para que el timestamp sea consistente independientemente de la
-   * configuración del sistema operativo del equipo evaluador.
-   *
-   * @returns Nombre de archivo con timestamp en hora colombiana.
+   * Genera el nombre del archivo en formato:
+   * idProceso_idUsuario_DD/MM/AAAA HH:MM:SS
+   * Zona horaria: America/Bogota (UTC-5).
    */
   private generarNombreArchivo(): string {
-    const _d = new Date();
+    const ahora = new Date();
     const partes = new Intl.DateTimeFormat('es-CO', {
       timeZone: 'America/Bogota',
       day: '2-digit', month: '2-digit', year: 'numeric',
       hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-    }).formatToParts(_d).reduce((acc, p) => ({ ...acc, [p.type]: p.value }), {} as Record<string, string>);
-    const fecha = `${partes['day']}-${partes['month']}-${partes['year']}`;
-    const hora = `${partes['hour']}-${partes['minute']}-${partes['second']}`;
-    return `idUsuario_idPrueba_${fecha}_${hora}.png`;
+    }).formatToParts(ahora)
+      .reduce((acc, p) => ({ ...acc, [p.type]: p.value }), {} as Record<string, string>);
+    const fecha = `${partes['day']}_${partes['month']}_${partes['year']}`;
+    const hora  = `${partes['hour']}_${partes['minute']}_${partes['second']}`;
+    return `${this.idProceso}_${this.idUsuario}_${fecha} ${hora}`;
   }
 
   // ─── Lógica de la prueba ────────────────────────────────────────────────────
